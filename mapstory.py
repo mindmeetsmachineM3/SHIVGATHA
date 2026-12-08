@@ -6,6 +6,7 @@ Map data: Natural Earth (public domain), assets/india_states.json. Modern state 
 """
 import json
 import math
+import places
 import os
 import random
 import re
@@ -46,15 +47,17 @@ GAZ = {
     "panhala": ("PANHALA", 16.8118, 74.1103, "Maharashtra"), "vishalgad": ("VISHALGAD", 16.9065, 73.7135, "Maharashtra"), "kolhapur": ("KOLHAPUR", 16.7050, 74.2433, "Maharashtra"),
     "satara": ("SATARA", 17.6805, 74.0183, "Maharashtra"), "sindhudurg": ("SINDHUDURG", 16.0427, 73.4605, "Maharashtra"), "janjira": ("MURUD-JANJIRA", 18.2993, 72.9648, "Maharashtra"),
     "suvarnadurg": ("SUVARNADURG", 17.8157, 73.0969, "Maharashtra"), "vijaydurg": ("VIJAYDURG", 16.5639, 73.3306, "Maharashtra"), "kalyan": ("KALYAN", 19.2437, 73.1355, "Maharashtra"),
-    "nashik": ("NASHIK", 19.9975, 73.7898, "Maharashtra"), "ahmednagar": ("AHMEDNAGAR", 19.0948, 74.7480, "Maharashtra"), "aurangabad": ("AURANGABAD", 19.8762, 75.3433, "Maharashtra"),
+    "nashik": ("NASHIK", 19.9975, 73.7898, "Maharashtra"), "ahilyanagar": ("AHILYANAGAR", 19.0948, 74.7480, "Maharashtra"), "sambhajinagar": ("CHHATRAPATI SAMBHAJINAGAR", 19.8762, 75.3433, "Maharashtra"),
     "ratnagiri": ("RATNAGIRI", 16.9902, 73.3120, "Maharashtra"), "surat": ("SURAT", 21.1702, 72.8311, "Gujarat"), "agra": ("AGRA", 27.1767, 78.0081, "Uttar Pradesh"),
-    "delhi": ("DELHI", 28.6139, 77.2090, "Delhi"), "burhanpur": ("BURHANPUR", 21.3100, 76.2300, "Madhya Pradesh"), "bijapur": ("BIJAPUR", 16.8302, 75.7100, "Karnataka"),
-    "belgaum": ("BELGAUM", 15.8497, 74.4977, "Karnataka"), "hubli": ("HUBLI", 15.3647, 75.1240, "Karnataka"), "koppal": ("KOPPAL", 15.3500, 76.1550, "Karnataka"),
+    "delhi": ("DELHI", 28.6139, 77.2090, "Delhi"), "burhanpur": ("BURHANPUR", 21.3100, 76.2300, "Madhya Pradesh"), "vijayapura": ("VIJAYAPURA", 16.8302, 75.7100, "Karnataka"),
+    "belagavi": ("BELAGAVI", 15.8497, 74.4977, "Karnataka"), "hubballi": ("HUBBALLI", 15.3647, 75.1240, "Karnataka"), "koppal": ("KOPPAL", 15.3500, 76.1550, "Karnataka"),
     "karwar": ("KARWAR", 14.8137, 74.1290, "Karnataka"), "bengaluru": ("BENGALURU", 12.9716, 77.5946, "Karnataka"), "golconda": ("GOLCONDA", 17.3833, 78.4011, "Telangana"),
     "srisailam": ("SRISAILAM", 16.0740, 78.8680, "Andhra Pradesh"), "kurnool": ("KURNOOL", 15.8281, 78.0373, "Andhra Pradesh"), "gingee": ("GINGEE", 12.2530, 79.4170, "Tamil Nadu"),
-    "vellore": ("VELLORE", 12.9165, 79.1325, "Tamil Nadu"), "thanjavur": ("THANJAVUR", 10.7870, 79.1378, "Tamil Nadu"), "chennai": ("MADRAS (CHENNAI)", 13.0827, 80.2707, "Tamil Nadu"),
+    "vellore": ("VELLORE", 12.9165, 79.1325, "Tamil Nadu"), "thanjavur": ("THANJAVUR", 10.7870, 79.1378, "Tamil Nadu"), "chennai": ("CHENNAI", 13.0827, 80.2707, "Tamil Nadu"),
     "goa": ("GOA", 15.4909, 73.8278, "Goa"),
 }
+ALIAS = {"aurangabad": "sambhajinagar", "ahmednagar": "ahilyanagar", "bijapur": "vijayapura", "belgaum": "belagavi", "hubli": "hubballi", "madras": "chennai",
+         "chhatrapati sambhajinagar": "sambhajinagar", "daulatabad": "", "hyderabad": ""}     # old keys the AI may still use; "" = not on the map list
 GAZ_LIST = ", ".join(f"{k} ({v[0].title()})" for k, v in GAZ.items())
 VIEW_SPAN = {"india": 27.0, "wide": 15.0, "mid": 8.5, "close": 3.8}
 KINDS = ("fort", "city", "battle", "none")
@@ -92,7 +95,7 @@ class Cam:
     def __init__(self, lat, lon, span):
         self.lat, self.lon, self.span = lat, lon, span
         self.s = W / span / 0.95                     # px per degree of longitude
-        self.cy = 500
+        self.cy = 470
 
     def xy(self, lon, lat):
         return (W / 2 + (lon - self.lon) * self.s * 0.95, self.cy + (self.lat - lat) * self.s * TILT)
@@ -103,7 +106,7 @@ def scene_cam(sc):
     span = VIEW_SPAN.get(sc.get("view"), 15.0)
     if sc.get("view") == "india" or not p:
         return (21.0, 79.0, VIEW_SPAN["india"]) if sc.get("view") == "india" else (17.5, 76.5, span)
-    return (p[1], p[2], span)
+    return (p[1] - 0.15 * span * TILT * 0.5, p[2], span)       # a little above centre so the label has room
 
 
 def cams(spec):
@@ -139,6 +142,7 @@ def draw_map(cam, hl):
             for k in range(depth, 0, -1):
                 d.polygon([(x, y + k) for x, y in pts], fill=side)
             d.polygon(pts, fill=top, outline=lerpc((60, 72, 100), (255, 176, 90), a), width=1)
+    d.rectangle((0, 0, W, 150), fill=None)
     _BASE["key"], _BASE["img"] = key, im
     return im.copy()
 
@@ -152,23 +156,17 @@ def fort_icon(size):
         return _ICO[size]
     k = 3
     s = size * k
-    im = Image.new("RGBA", (s, int(s * 1.25)), (0, 0, 0, 0))
+    im = Image.new("RGBA", (s, int(s * 1.2)), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    ink = (52, 38, 30)
-    cx, by = s / 2, s * 1.05
-    d.ellipse((cx - s * .5, by - s * .2, cx + s * .5, by + s * .2), fill=(30, 58, 104, 170))                      # moat
-    d.polygon([(cx - s * .46, by), (cx - s * .3, by - s * .36), (cx - s * .16, by - s * .3), (cx - s * .06, by - s * .62), (cx + s * .08, by - s * .56), (cx + s * .2, by - s * .42), (cx + s * .34, by - s * .3), (cx + s * .46, by)],
-              fill=(156, 124, 96), outline=ink, width=k)                                                       # rocky hill
-    d.polygon([(cx - s * .06, by - s * .62), (cx + s * .08, by - s * .56), (cx + s * .2, by - s * .42), (cx + s * .34, by - s * .3), (cx + s * .46, by), (cx + s * .1, by - s * .02), (cx - s * .02, by - s * .3)], fill=(184, 150, 118))
-    d.ellipse((cx - s * .44, by - s * .15, cx + s * .44, by + s * .1), outline=(226, 212, 186), width=int(k * 2.4))   # wall ring
-    for ang in (200, 250, 290, 340, 20, 70, 110, 160):                                                         # towers on the ring
-        tx, ty = cx + math.cos(math.radians(ang)) * s * .44, by - s * .02 + math.sin(math.radians(ang)) * s * .12
-        d.rectangle((tx - s * .035, ty - s * .09, tx + s * .035, ty + s * .01), fill=(226, 212, 186), outline=ink, width=k // 2 + 1)
-    d.rectangle((cx - s * .1, by - s * .86, cx + s * .1, by - s * .55), fill=(206, 172, 138), outline=ink, width=k)    # keep
-    d.rectangle((cx - s * .13, by - s * .9, cx + s * .13, by - s * .84), fill=(226, 212, 186), outline=ink, width=k)
-    d.line((cx, by - s * .9, cx, by - s * 1.18), fill=ink, width=k + 1)
-    d.polygon([(cx, by - s * 1.18), (cx + s * .32, by - s * 1.07), (cx, by - s * .97)], fill=(255, 122, 18), outline=ink)   # saffron flag
-    _ICO[size] = im.resize((size, int(size * 1.25)), Image.LANCZOS)
+    cx, by = s / 2, s * 1.0
+    d.ellipse((cx - s * .48, by - s * .22, cx + s * .48, by + s * .16), fill=(40, 70, 120, 150))                 # moat
+    d.polygon([(cx - s * .46, by), (cx - s * .22, by - s * .5), (cx - s * .05, by - s * .62), (cx + s * .2, by - s * .46), (cx + s * .46, by)], fill=(150, 118, 92), outline=(60, 44, 36), width=k)
+    d.polygon([(cx - s * .05, by - s * .62), (cx + s * .2, by - s * .46), (cx + s * .1, by - s * .02), (cx - s * .12, by - s * .1)], fill=(176, 142, 112))
+    d.ellipse((cx - s * .44, by - s * .14, cx + s * .44, by + s * .1), outline=(210, 196, 170), width=int(k * 2.2))   # wall
+    d.rectangle((cx - s * .08, by - s * .88, cx + s * .08, by - s * .58), fill=(196, 160, 126), outline=(60, 44, 36), width=k)
+    d.line((cx, by - s * .88, cx, by - s * 1.12), fill=(60, 44, 36), width=k)
+    d.polygon([(cx, by - s * 1.12), (cx + s * .3, by - s * 1.02), (cx, by - s * .92)], fill=(255, 128, 20))      # saffron flag
+    _ICO[size] = im.resize((size, int(size * 1.2)), Image.LANCZOS)
     return _ICO[size]
 
 
@@ -340,9 +338,9 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
             d = ImageDraw.Draw(im, "RGBA")
             lab = sc.get("label") or name
             ty = y - (size * 1.35 if sc["kind"] == "fort" else size * .9) - 34
-            d.text((x, ty), lab, font=font("b", 20), fill=WHITE + (int(255 * pop),), anchor="mt")
+            d.text((x, ty), lab, font=font("b", 17), fill=WHITE + (int(255 * pop),), anchor="mt")
             if sc.get("sublabel"):
-                d.text((x, ty + 22), sc["sublabel"], font=font("m", 15), fill=(190, 198, 214, int(255 * pop)), anchor="mt")
+                d.text((x, ty + 22), sc["sublabel"], font=font("m", 12), fill=GREY + (int(255 * pop),), anchor="mt")
     # callout / card / stat
     if sc.get("callout") and t > 1.1:
         pill(im, W / 2, 772, sc["callout"], font("b", 18), a=ease((t - 1.1) / .5))
@@ -351,15 +349,9 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
     if sc.get("stat") and t > .6:
         a = ease((t - .6) / .6)
         d = ImageDraw.Draw(im, "RGBA")
-        d.rounded_rectangle((90, 610, 630, 760), 22, fill=(10, 13, 24, int(232 * a)), outline=ORANGE + (int(255 * a),), width=2)
-        d.text((W / 2, 668), str(sc["stat"].get("value", "")), font=font("b", 66), fill=ORANGE + (int(255 * a),), anchor="mm")
-        d.text((W / 2, 729), str(sc["stat"].get("label", "")).upper(), font=font("b", 15), fill=WHITE + (int(255 * a),), anchor="mm")
-    # header (dark band so the text stays readable over saffron states)
-    band = Image.new("RGBA", (W, 150), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(band)
-    for yy in range(150):
-        bd.line((0, yy, W, yy), fill=(11, 15, 27, int(215 * (1 - yy / 150) ** 1.2)))
-    im.paste(band, (0, 0), band)
+        d.text((W / 2, 520), str(sc["stat"].get("value", "")), font=font("b", 92), fill=ORANGE + (int(255 * a),), anchor="mm")
+        d.text((W / 2, 585), str(sc["stat"].get("label", "")).upper(), font=font("b", 15), fill=GREY + (int(255 * a),), anchor="mm")
+    # header
     d = ImageDraw.Draw(im, "RGBA")
     if sc.get("type") == "outro":
         _outro(im, spec, t)
@@ -420,7 +412,7 @@ def _route(im, cam, a, b, p, dim=False):
 def _card(im, card, a):
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    x0, y0, x1, y1 = 60, 540, 660, 720
+    x0, y0, x1, y1 = 60, 560, 660, 760
     d.rounded_rectangle((x0, y0, x1, y1), 12, fill=(238, 224, 190, int(250 * a)), outline=(120, 90, 50, int(255 * a)), width=2)
     d.text((x0 + 24, y0 + 18), str(card.get("label", "")).upper(), font=font("b", 12), fill=(130, 90, 40, int(255 * a)))
     f = font("m", 16)
@@ -460,12 +452,16 @@ TOPICS = [
     "Janjira: why the sea fort was so hard to take",
 ]
 
-FACT_PROMPT = """Make a FACT SHEET for a short history video about: "{topic}" (Chhatrapati Shivaji Maharaj / Sambhaji Maharaj, Maratha Swarajya).
+FACT_PROMPT = """{naming}
+
+Make a FACT SHEET for a short history video about: "{topic}" (Chhatrapati Shivaji Maharaj / Sambhaji Maharaj, Maratha Swarajya).
 Search the web and use well-documented mainstream history (Britannica, Archaeological Survey of India, UNESCO, Maharashtra gazetteers, mainstream historians).
 Write 12-18 short bullet facts, each with a DATE or YEAR and a PLACE where possible. Mark a fact [disputed] if historians disagree. Do not include folklore as fact.
 No religion/caste/politics angles. At the end write a line "SOURCES:" with the names of 2-4 sources you really used. Plain text."""
 
-MAP_PROMPT = """You write one Instagram Reel (70-95 seconds) in the style 'history on a map' for the page Shivgatha. Topic: {topic}
+MAP_PROMPT = """{naming}
+
+You write one Instagram Reel (70-95 seconds) in the style 'history on a map' for the page Shivgatha. Topic: {topic}
 Narration is in HINDI (Devanagari) for the voice AND the same sentence in HINGLISH (Roman letters) for the on-screen subtitles, the way a young Indian history creator talks.
 
 FACT SHEET (the ONLY facts you may use; do not add dates, numbers, names or quotes that are not here):
@@ -514,7 +510,7 @@ def search_facts(topic):
         for _ in range(2):
             try:
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                                  json={"contents": [{"parts": [{"text": FACT_PROMPT.format(topic=topic)}]}], "tools": [{"google_search": {}}], "generationConfig": {"temperature": .3}}, timeout=90)
+                                  json={"contents": [{"parts": [{"text": FACT_PROMPT.format(topic=topic, naming=places.RULE)}]}], "tools": [{"google_search": {}}], "generationConfig": {"temperature": .3}}, timeout=90)
                 if r.ok:
                     c = r.json()["candidates"][0]
                     text = "".join(p.get("text", "") for p in c["content"]["parts"]).strip()
@@ -539,6 +535,7 @@ def _rom_share(s):
 
 
 def validate_map(spec, risky, deva_share, max_words=185):
+    spec = places.fix_obj(spec)                                  # old/foreign place names -> Indian names, in every field
     sc = spec.get("scenes") or []
     if not 10 <= len(sc) <= 20:
         raise ValueError(f"need 14-18 scenes, got {len(sc)}")
@@ -555,16 +552,18 @@ def validate_map(spec, risky, deva_share, max_words=185):
         s["head"] = str(s.get("head") or "")[:48]
         s["type"] = "outro" if str(s.get("type")) == "outro" else ("stat" if s.get("stat") else "story")
         s["place"] = str(s.get("place") or "").lower().strip()
+        s["place"] = ALIAS.get(s["place"], s["place"])
         if s["place"] and s["place"] not in GAZ:
             raise ValueError(f'place "{s["place"]}" is not in PLACES; use only the listed keys')
         s["kind"] = s.get("kind") if s.get("kind") in KINDS else "none"
         if not s["place"]:
             s["kind"] = "none"
-        s["label"] = str(s.get("label") or "").upper()[:22]
+        s["label"] = str(s.get("label") or "").upper()[:28]
         s["sublabel"] = str(s.get("sublabel") or "")[:40]
         s["view"] = s.get("view") if s.get("view") in VIEW_SPAN else "wide"
         s["add"] = [a for a in (s.get("add") or []) if a in states()]
-        r = [str(x).lower().strip() for x in (s.get("route") or [])]
+        r = [ALIAS.get(str(x).lower().strip(), str(x).lower().strip()) for x in (s.get("route") or [])]
+        r = [x for x in r if x]
         if any(x not in GAZ for x in r):
             raise ValueError("route uses a key that is not in PLACES")
         s["route"] = r[:3] if len(r) >= 2 else []
@@ -607,11 +606,12 @@ def gen_spec(topic, story):
     if not facts:
         print("WARNING: no web-searched fact sheet; the model may use only widely documented facts", file=sys.stderr)
         facts = "(no search result: use ONLY very well-known, widely documented facts, with years only when certain; skip anything doubtful)"
-    prompt = MAP_PROMPT.format(topic=topic, facts=facts[:6000], safety=story.SAFETY_RULES, places=GAZ_LIST)
+    facts = places.fix(facts)
+    prompt = MAP_PROMPT.format(topic=topic, facts=facts[:6000], safety=story.SAFETY_RULES, places=GAZ_LIST, naming=places.RULE)
     fb, last = "", None
     for attempt in range(4):
         try:
-            spec = validate_map(story.clean_json(M.call_gemini(prompt + fb)), story.RISKY, story._deva_share)
+            spec = validate_map(story.clean_json(places.fix(M.call_gemini(prompt + fb))), story.RISKY, story._deva_share)
             spec["sources"] = sources
             spec["facts"] = facts[:2500]
             return spec
@@ -635,7 +635,7 @@ def plan(state, forced=""):
         import core as M
         data = story.clean_json(M.call_gemini('Suggest 6 NEW specific topics for a map-based history video about Chhatrapati Shivaji Maharaj / Sambhaji Maharaj / Maratha Swarajya (campaigns, routes, forts, sea forts). '
                                               'Avoid: ' + "; ".join(used[-60:]) + '. Return ONLY JSON {"topics":["..."]} in English.'))
-        for t in data.get("topics", []):
+        for t in places.fix_obj(data.get("topics", [])):
             if not story.too_similar(str(t), used) and not story.RISKY.search(str(t)):
                 return str(t), "Map"
     except Exception as ex:
@@ -658,14 +658,14 @@ def build_caption(spec, handle):
     tags = [h for h in spec.get("hashtags", []) if h.lower() not in {"#reels", "#viral", "#trending", "#history", "#india", "#fyp"}]
     base = ["#shivajimaharaj", "#jaishivray", "#marathahistory", "#chhatrapatishivajimaharaj", "#historyonamap"]
     parts.append(" ".join(list(dict.fromkeys(tags[:6] + base))[:10]))
-    return "\n\n".join(p for p in parts if p)[:2200]
+    return places.fix("\n\n".join(p for p in parts if p))[:2200]
 
 
 # ------------------------------------------------------------------ built-in sample (look test only, no AI, no facts claimed beyond well-known ones)
 SAMPLE = {"title": "Dakshin Digvijay (sample)", "caption": "Sample look", "comment_q": "Agla kaunsa kila?", "hashtags": [], "scenes": [
     dict(say="स्वराज्य की सीमा कहाँ तक पहुँची थी", sub="Swarajya ki seema kahan tak pahunchi thi", head="How far did Swarajya reach?", type="story", place="", kind="none", view="wide", add=["Maharashtra"]),
     dict(say="सन सोलह सौ सतहत्तर में महाराज दक्षिण की ओर चले", sub="San solah sau sattahattar mein Maharaj dakshin ki or chale", head="Dakshin Digvijay · 1677", type="story", place="panhala", kind="fort", label="PANHALA", sublabel="Maharashtra", view="mid", add=["Maharashtra"], route=["panhala", "golconda"], callout="The southern campaign begins"),
-    dict(say="हैदराबाद के पास गोलकोंडा के सुलतान से मुलाकात हुई", sub="Hyderabad ke paas Golconda ke sultan se mulakat hui", head="Bhagyanagar · 1677", type="story", place="golconda", kind="fort", label="GOLCONDA", sublabel="Telangana", view="close", add=["Telangana"], callout="Meeting at Bhagyanagar"),
+    dict(say="भाग्यनगर के पास गोलकोंडा के सुलतान से मुलाकात हुई", sub="Bhagyanagar ke paas Golconda ke sultan se mulakat hui", head="Bhagyanagar · 1677", type="story", place="golconda", kind="fort", label="GOLCONDA", sublabel="Telangana", view="close", add=["Telangana"], callout="Meeting at Bhagyanagar"),
     dict(say="फिर महाराज तमिलनाडु के जिंजी तक पहुँचे", sub="Phir Maharaj Tamil Nadu ke Gingee tak pahunche", head="Gingee · 1677", type="story", place="gingee", kind="fort", label="GINGEE", sublabel="Tamil Nadu", view="close", add=["Tamil Nadu"], route=["golconda", "gingee"]),
     dict(say="वेल्लोर भी बाद में स्वराज्य का हिस्सा बना", sub="Vellore bhi baad mein Swarajya ka hissa bana", head="Vellore · 1678", type="story", place="vellore", kind="fort", label="VELLORE", sublabel="Tamil Nadu", view="close", add=["Tamil Nadu"], stat={"value": "1678", "label": "Vellore joins Swarajya"}),
     dict(say="ऐसी और कहानियों के लिए शिवगाथा को फॉलो करें", sub="Aisi aur kahaniyon ke liye Shivgatha ko follow karein", head="", type="outro", place="", kind="none", view="india", add=["Maharashtra", "Telangana", "Tamil Nadu", "Karnataka", "Andhra Pradesh"]),
