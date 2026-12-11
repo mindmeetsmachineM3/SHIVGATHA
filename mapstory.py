@@ -323,21 +323,21 @@ _YY = np.arange(H, dtype=np.float32)[:, None]
 _XX = np.arange(W, dtype=np.float32)[None, :]
 
 
-def _waves(im, t):
-    """faint moving wave lines on the sea, so water never looks frozen"""
-    a = np.asarray(im).astype(np.int16)
-    sea = np.abs(a - np.array(BG, np.int16)).sum(axis=2) < 16
-    ph = _YY * 0.05 + np.sin(_XX * 0.018 + t * 1.1) * 1.7 - t * 1.3
-    m = sea & (np.sin(ph * 6.2832) > 0.94)
-    a[m] = np.clip(a[m] + 11, 0, 255)
-    return Image.fromarray(a.astype(np.uint8))
+# def _waves(im, t):
+#     """faint moving wave lines on the sea, so water never looks frozen"""
+#     a = np.asarray(im).astype(np.int16)
+#     sea = np.abs(a - np.array(BG, np.int16)).sum(axis=2) < 16
+#     ph = _YY * 0.05 + np.sin(_XX * 0.018 + t * 1.1) * 1.7 - t * 1.3
+#     m = sea & (np.sin(ph * 6.2832) > 0.94)
+#     a[m] = np.clip(a[m] + 11, 0, 255)
+#     return Image.fromarray(a.astype(np.uint8))
 
 
-def _route_pt(cam, a, b, u):
-    x0, y0 = cam.xy(GAZ[a][2], GAZ[a][1])
-    x1, y1 = cam.xy(GAZ[b][2], GAZ[b][1])
-    mx, my = (x0 + x1) / 2, (y0 + y1) / 2 - abs(x1 - x0) * .12 - abs(y1 - y0) * .05
-    return (1 - u) ** 2 * x0 + 2 * (1 - u) * u * mx + u * u * x1, (1 - u) ** 2 * y0 + 2 * (1 - u) * u * my + u * u * y1
+#def _route_pt(cam, a, b, u):
+  #  x0, y0 = cam.xy(GAZ[a][2], GAZ[a][1])
+  #  x1, y1 = cam.xy(GAZ[b][2], GAZ[b][1])
+  #  mx, my = (x0 + x1) / 2, (y0 + y1) / 2 - abs(x1 - x0) * .12 - abs(y1 - y0) * .05
+  #  return (1 - u) ** 2 * x0 + 2 * (1 - u) * u * mx + u * u * x1, (1 - u) ** 2 * y0 + 2 * (1 - u) * u * my + u * u * y1
 
 
 # ------------------------------------------------------------------ one frame
