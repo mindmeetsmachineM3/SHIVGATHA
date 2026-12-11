@@ -7,6 +7,8 @@ Map data: Natural Earth (public domain), assets/india_states.json. Modern state 
 import json
 import math
 import places
+import subprocess
+import numpy as np
 import os
 import random
 import re
@@ -54,13 +56,13 @@ GAZ = {
     "karwar": ("KARWAR", 14.8137, 74.1290, "Karnataka"), "bengaluru": ("BENGALURU", 12.9716, 77.5946, "Karnataka"), "golconda": ("GOLCONDA", 17.3833, 78.4011, "Telangana"),
     "srisailam": ("SRISAILAM", 16.0740, 78.8680, "Andhra Pradesh"), "kurnool": ("KURNOOL", 15.8281, 78.0373, "Andhra Pradesh"), "gingee": ("GINGEE", 12.2530, 79.4170, "Tamil Nadu"),
     "vellore": ("VELLORE", 12.9165, 79.1325, "Tamil Nadu"), "thanjavur": ("THANJAVUR", 10.7870, 79.1378, "Tamil Nadu"), "chennai": ("CHENNAI", 13.0827, 80.2707, "Tamil Nadu"),
-    "goa": ("GOA", 15.4909, 73.8278, "Goa"),
+    "goa": ("GOA", 15.4909, 73.8278, "Goa"), "khanderi": ("KHANDERI", 18.7083, 72.8156, "Maharashtra"), "mumbai": ("MUMBAI", 18.9220, 72.8347, "Maharashtra"),
 }
-ALIAS = {"aurangabad": "sambhajinagar", "ahmednagar": "ahilyanagar", "bijapur": "vijayapura", "belgaum": "belagavi", "hubli": "hubballi", "madras": "chennai",
+ALIAS = {"bombay": "mumbai", "gheria": "vijaydurg", "kenery": "khanderi", "khanderi island": "khanderi", "aurangabad": "sambhajinagar", "ahmednagar": "ahilyanagar", "bijapur": "vijayapura", "belgaum": "belagavi", "hubli": "hubballi", "madras": "chennai",
          "chhatrapati sambhajinagar": "sambhajinagar", "daulatabad": "", "hyderabad": ""}     # old keys the AI may still use; "" = not on the map list
 GAZ_LIST = ", ".join(f"{k} ({v[0].title()})" for k, v in GAZ.items())
 VIEW_SPAN = {"india": 27.0, "wide": 15.0, "mid": 8.5, "close": 3.8}
-KINDS = ("fort", "city", "battle", "none")
+KINDS = ("fort", "city", "battle", "ship", "none")
 
 # ------------------------------------------------------------------ fonts
 _F = {}
@@ -142,7 +144,6 @@ def draw_map(cam, hl):
             for k in range(depth, 0, -1):
                 d.polygon([(x, y + k) for x, y in pts], fill=side)
             d.polygon(pts, fill=top, outline=lerpc((60, 72, 100), (255, 176, 90), a), width=1)
-    d.rectangle((0, 0, W, 150), fill=None)
     _BASE["key"], _BASE["img"] = key, im
     return im.copy()
 
@@ -156,18 +157,49 @@ def fort_icon(size):
         return _ICO[size]
     k = 3
     s = size * k
-    im = Image.new("RGBA", (s, int(s * 1.2)), (0, 0, 0, 0))
+    H_ = int(s * 1.12)
+    im = Image.new("RGBA", (s, H_), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    cx, by = s / 2, s * 1.0
-    d.ellipse((cx - s * .48, by - s * .22, cx + s * .48, by + s * .16), fill=(40, 70, 120, 150))                 # moat
-    d.polygon([(cx - s * .46, by), (cx - s * .22, by - s * .5), (cx - s * .05, by - s * .62), (cx + s * .2, by - s * .46), (cx + s * .46, by)], fill=(150, 118, 92), outline=(60, 44, 36), width=k)
-    d.polygon([(cx - s * .05, by - s * .62), (cx + s * .2, by - s * .46), (cx + s * .1, by - s * .02), (cx - s * .12, by - s * .1)], fill=(176, 142, 112))
-    d.ellipse((cx - s * .44, by - s * .14, cx + s * .44, by + s * .1), outline=(210, 196, 170), width=int(k * 2.2))   # wall
-    d.rectangle((cx - s * .08, by - s * .88, cx + s * .08, by - s * .58), fill=(196, 160, 126), outline=(60, 44, 36), width=k)
-    d.line((cx, by - s * .88, cx, by - s * 1.12), fill=(60, 44, 36), width=k)
-    d.polygon([(cx, by - s * 1.12), (cx + s * .3, by - s * 1.02), (cx, by - s * .92)], fill=(255, 128, 20))      # saffron flag
-    _ICO[size] = im.resize((size, int(size * 1.2)), Image.LANCZOS)
+    stone, light, dark = (176, 146, 112), (212, 184, 148), (84, 62, 46)
+    by = H_ - s * .06
+    d.ellipse((s * .0, by - s * .05, s * 1.0, by + s * .07), fill=(0, 0, 0, 90))                                       # ground shadow
+    wt = by - s * .30
+    d.rectangle((s * .08, wt, s * .92, by), fill=stone, outline=dark, width=k)                                         # curtain wall
+    n = 9
+    bw = (s * .84) / (n * 2 - 1)
+    for i in range(n):                                                                                                 # battlements
+        x = s * .08 + i * 2 * bw
+        d.rectangle((x, wt - bw * 1.3, x + bw, wt), fill=stone, outline=dark, width=max(1, k // 2))
+    for cx in (s * .10, s * .90):                                                                                      # corner towers
+        d.rectangle((cx - s * .09, by - s * .50, cx + s * .09, by), fill=light, outline=dark, width=k)
+        d.polygon([(cx - s * .115, by - s * .50), (cx + s * .115, by - s * .50), (cx, by - s * .64)], fill=dark)
+    d.rectangle((s * .36, by - s * .60, s * .64, wt), fill=light, outline=dark, width=k)                               # keep
+    d.polygon([(s * .335, by - s * .60), (s * .665, by - s * .60), (s * .5, by - s * .76)], fill=dark)
+    d.pieslice((s * .42, by - s * .30, s * .58, by - s * .10), 180, 360, fill=dark)                                    # gate arch
+    d.rectangle((s * .42, by - s * .20, s * .58, by), fill=dark)
+    d.line((s * .5, by - s * .76, s * .5, by - s * .98), fill=dark, width=k + 1)                                       # pole + saffron flag
+    d.polygon([(s * .5, by - s * .98), (s * .74, by - s * .91), (s * .5, by - s * .84)], fill=(255, 128, 20), outline=dark)
+    _ICO[size] = im.resize((size, int(size * 1.12)), Image.LANCZOS)
     return _ICO[size]
+
+
+def ship_icon(size):
+    key = ("s", size)
+    if key in _ICO:
+        return _ICO[key]
+    k = 3
+    s = size * k
+    im = Image.new("RGBA", (s, int(s * .95)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dark = (30, 22, 16)
+    d.ellipse((s * .02, s * .78, s * .98, s * .93), outline=(190, 215, 255, 120), width=k)                            # ripple
+    d.polygon([(s * .08, s * .60), (s * .92, s * .60), (s * .80, s * .80), (s * .22, s * .80)], fill=(96, 66, 44), outline=dark)   # hull
+    d.line((s * .5, s * .60, s * .5, s * .08), fill=dark, width=k * 2)                                                  # mast
+    d.polygon([(s * .47, s * .12), (s * .47, s * .56), (s * .13, s * .56)], fill=(242, 234, 216), outline=dark)         # sails
+    d.polygon([(s * .53, s * .20), (s * .53, s * .56), (s * .84, s * .56)], fill=(255, 150, 50), outline=dark)
+    d.polygon([(s * .5, s * .08), (s * .66, s * .13), (s * .5, s * .18)], fill=(255, 128, 20))                         # flag
+    _ICO[key] = im.resize((size, int(size * .95)), Image.LANCZOS)
+    return _ICO[key]
 
 
 def city_icon(size):
@@ -287,6 +319,27 @@ def subtitle(im, sub, t, dur):
         y += lh
 
 
+_YY = np.arange(H, dtype=np.float32)[:, None]
+_XX = np.arange(W, dtype=np.float32)[None, :]
+
+
+def _waves(im, t):
+    """faint moving wave lines on the sea, so water never looks frozen"""
+    a = np.asarray(im).astype(np.int16)
+    sea = np.abs(a - np.array(BG, np.int16)).sum(axis=2) < 16
+    ph = _YY * 0.05 + np.sin(_XX * 0.018 + t * 1.1) * 1.7 - t * 1.3
+    m = sea & (np.sin(ph * 6.2832) > 0.94)
+    a[m] = np.clip(a[m] + 11, 0, 255)
+    return Image.fromarray(a.astype(np.uint8))
+
+
+def _route_pt(cam, a, b, u):
+    x0, y0 = cam.xy(GAZ[a][2], GAZ[a][1])
+    x1, y1 = cam.xy(GAZ[b][2], GAZ[b][1])
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2 - abs(x1 - x0) * .12 - abs(y1 - y0) * .05
+    return (1 - u) ** 2 * x0 + 2 * (1 - u) * u * mx + u * u * x1, (1 - u) ** 2 * y0 + 2 * (1 - u) * u * my + u * u * y1
+
+
 # ------------------------------------------------------------------ one frame
 def highlight_state(spec, i, t):
     """cumulative saffron states; the ones added in this scene fade in"""
@@ -303,10 +356,11 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
     durs = spec.get("_durs") or [6] * len(spec["scenes"])
     dur = durs[idx]
     cs = cams(spec)
-    prev = cs[idx - 1] if idx else cs[0]
+    prev = (cs[idx - 1][0], cs[idx - 1][1], cs[idx - 1][2] * .95) if idx else cs[0]      # the previous scene ended 5% closer
     k = ease(t / 1.5) if idx else 1.0
-    cam = Cam(lerp(prev[0], cs[idx][0], k), lerp(prev[1], cs[idx][1], k), math.exp(lerp(math.log(prev[2]), math.log(cs[idx][2]), k)))
-    im = draw_map(cam, highlight_state(spec, idx, t))
+    drift = 1 - .05 * ease(t / max(dur, 1.0))
+    cam = Cam(lerp(prev[0], cs[idx][0], k), lerp(prev[1], cs[idx][1], k), math.exp(lerp(math.log(prev[2]), math.log(cs[idx][2]), k)) * drift)
+    im = _waves(draw_map(cam, highlight_state(spec, idx, t)), t)
     d = ImageDraw.Draw(im, "RGBA")
     # earlier places as small dots, earlier routes dim
     for j in range(idx):
@@ -314,7 +368,7 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
         r = s.get("route") or []
         for a, b in zip(r, r[1:]):
             _route(im, cam, a, b, 1.0, dim=True)
-        if s.get("place") in GAZ and s.get("kind") in ("fort", "city", "battle"):
+        if s.get("place") in GAZ and s.get("kind") in ("fort", "city", "battle", "ship"):
             x, y = cam.xy(GAZ[s["place"]][2], GAZ[s["place"]][1])
             if 0 < x < W and 0 < y < H:
                 put(im, city_icon(12), x, y + 6, .8)
@@ -325,6 +379,23 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
         p = ease((t - .6) / max(1.5, dur * .6))
         for n, (a, b) in enumerate(zip(r, r[1:])):
             _route(im, cam, a, b, max(0.0, min(1.0, p * legs - n)))
+    # a ship sailing along the route
+    if sc.get("kind") == "ship" and (len(r) >= 2 or sc.get("place") in GAZ):
+        pop = ease((t - .4) / .6)
+        if len(r) >= 2:
+            legs = len(r) - 1
+            pp = ease((t - .6) / max(1.5, dur * .6)) * legs
+            n_ = min(int(pp), legs - 1)
+            sx, sy = _route_pt(cam, r[n_], r[n_ + 1], pp - n_)
+        else:
+            sx, sy = cam.xy(GAZ[sc["place"]][2], GAZ[sc["place"]][1])
+        sz = int(max(56, min(110, 480 / cam.span * 2.2)))
+        if pop > 0:
+            glow(im, sx, sy, sz * .5 * pop, (140, 190, 255), pop * .6)
+            put(im, ship_icon(max(12, int(sz * pop))), sx, sy + 8 + math.sin(t * 3.2) * 3)
+        if sc.get("place") in GAZ and len(r) < 2:
+            d = ImageDraw.Draw(im, "RGBA")
+            d.text((sx, sy - sz - 6), sc.get("label") or GAZ[sc["place"]][0], font=font("b", 20), fill=WHITE + (int(255 * pop),), anchor="mt")
     # this scene's marker
     if sc.get("place") in GAZ and sc.get("kind") in ("fort", "city", "battle"):
         name, lat, lon, _st = GAZ[sc["place"]]
@@ -337,7 +408,7 @@ def draw_frame(spec, idx, t, gt, total, persist=False):
             put(im, icon, x, y + (icon.height * .1 if sc["kind"] == "fort" else icon.height / 2))
             d = ImageDraw.Draw(im, "RGBA")
             lab = sc.get("label") or name
-            ty = y - (size * 1.35 if sc["kind"] == "fort" else size * .9) - 34
+            ty = y - (size * 1.4 if sc["kind"] == "fort" else size * .9) - 34
             d.text((x, ty), lab, font=font("b", 17), fill=WHITE + (int(255 * pop),), anchor="mt")
             if sc.get("sublabel"):
                 d.text((x, ty + 22), sc["sublabel"], font=font("m", 12), fill=GREY + (int(255 * pop),), anchor="mt")
@@ -433,6 +504,110 @@ def _outro(im, spec, t):
     d.text((W / 2, 262), "More map stories on our page", font=font("m", 17), fill=GREY + (int(255 * a),), anchor="mt")
 
 
+# ------------------------------------------------------------------ narration without a break at every new caption
+def _end_punct(t):
+    t = re.sub(r"\s+", " ", str(t)).strip()
+    return t if re.search(r"[।.?!…]$", t) else t + ("।" if re.search(r"[ऀ-ॿ]", t) else ".")
+
+
+def _cuts_flow(S, raw, spec, total, lead, end):
+    """scene boundaries = the pauses between sentences that best match each scene's share of the words (longer pauses preferred)"""
+    n = len(spec["scenes"])
+    sil = [x for x in S._silences(raw, -38, 0.12) if x[0] > lead + 0.3 and x[1] < end - 0.3]
+    words = [len(sc["say"].split()) + 2 for sc in spec["scenes"]]
+    span = max(end - lead, 1.0)
+    cum, acc = [], 0
+    for w in words[:-1]:
+        acc += w
+        cum.append(lead + acc / sum(words) * span)
+    chosen, last = [], lead
+    for c in cum:
+        cands = [(abs((a + b) / 2 - c) - 2.0 * d, (a + b) / 2) for a, b, d in sil if (a + b) / 2 > last + 1.0]
+        if not cands:
+            return None
+        pick = min(cands)[1]
+        if abs(pick - c) > 0.5 * span / n + 1.0:
+            return None
+        chosen.append(pick)
+        last = pick
+    return chosen
+
+
+def flow_audio(S, orig, spec, tmp, fake=False):
+    """One continuous narration (one TTS take, filtered once); each scene is cut at the natural pause between two sentences, so the voice
+    never stops for a caption change. Falls back to short per-scene padding for the Edge voice."""
+    if fake:
+        return orig(spec, tmp, fake)
+    tmp = Path(tmp)
+    scenes = spec["scenes"]
+    n = len(scenes)
+    speed = float(os.getenv("EXPLAIN_SPEED") or 1.0)
+    sep = {"none": " ", "short": " ... ", "long": " <long pause> "}.get((os.getenv("SCENE_PAUSE") or "none").lower(), " ")
+    durs, name, full = None, None, None
+    if getattr(S, "TTS", "gemini") == "gemini":
+        try:
+            raw = tmp / "flow_full.wav"
+            name = S.gemini_tts(sep.join(_end_punct(sc["say"]) for sc in scenes), raw)
+            total = S.audio_len(raw)
+            sil = S._silences(raw, -42, 0.05)
+            lead = sil[0][1] if sil and sil[0][0] < 0.05 else 0.0
+            end = sil[-1][0] if sil and sil[-1][1] > total - 0.08 else total
+            cuts = _cuts_flow(S, raw, spec, total, lead, end) or list(S._find_cuts(raw, spec, total))
+            filt = tmp / "flow_f.wav"
+            flt = S.DEEP_FILTER.lstrip(",") + (f",atempo={speed}" if abs(speed - 1) > 0.01 else "")
+            S._run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", flt, "-ar", "44100", "-ac", "1", str(filt)])
+            r = S.audio_len(filt) / total
+            e0 = max(lead - 0.12, 0.0)
+            edges = [e0] + [min(max(c, 0.0), total) for c in cuts] + [total]
+            for i in range(1, len(edges)):
+                edges[i] = max(edges[i], edges[i - 1] + 0.8)
+            tail = 0.9
+            durs = [(edges[i + 1] - edges[i]) * r for i in range(n)]
+            durs[-1] += tail
+            full = tmp / "flow_voice.wav"
+            S._run(["ffmpeg", "-v", "error", "-y", "-i", str(filt), "-ss", f"{e0 * r:.3f}", "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur={tail}",
+                    "-ar", "44100", "-ac", "1", str(full)])
+        except Exception as ex:
+            print(f"continuous Gemini narration failed ({str(ex)[:160]}); trying the Edge voice", file=sys.stderr)
+            durs = None
+    if durs is None:
+        paths, name = S._clips(spec, tmp, "edge")
+        durs, wavs = [], []
+        for i, pth in enumerate(paths):
+            t1, wv = tmp / f"fl_t{i:02d}.wav", tmp / f"fl_s{i:02d}.wav"
+            S._run(["ffmpeg", "-v", "error", "-y", "-i", str(pth), "-af", S._TRIM + S.DEEP_FILTER + (f",atempo={speed}" if abs(speed - 1) > 0.01 else ""), "-ar", "44100", "-ac", "1", str(t1)])
+            dd = max(1.6, S.audio_len(t1) + 0.06 + 0.22)
+            S._run(["ffmpeg", "-v", "error", "-y", "-i", str(t1), "-af", "adelay=60|60,apad", "-t", f"{dd:.3f}", "-ar", "44100", "-ac", "1", str(wv)])
+            durs.append(dd)
+            wavs.append(wv)
+        lst = tmp / "fl_list.txt"
+        lst.write_text("".join(f"file '{w}'\n" for w in wavs))
+        full = tmp / "fl_voice.wav"
+        S._run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "44100", str(full)])
+    if os.getenv("EXPLAIN_SFX", "on").lower() not in ("off", "0", "no"):
+        try:
+            full = S.mix_sound(spec, durs, full, tmp)
+        except Exception as ex:
+            print(f"sound design skipped ({str(ex)[:160]}); narration only", file=sys.stderr)
+    return durs, full, name
+
+
+def install_flow_audio(S):
+    """replaces story.build_audio (called as a module global by story.main) with the continuous version; any failure falls back to the old one"""
+    if getattr(S, "_flow_audio_installed", False) or not hasattr(S, "build_audio"):
+        return
+    orig = S.build_audio
+
+    def wrapped(spec, tmp, fake=False):
+        try:
+            return flow_audio(S, orig, spec, tmp, fake)
+        except Exception as ex:
+            print(f"flow audio failed ({str(ex)[:160]}); using the original audio builder", file=sys.stderr)
+            return orig(spec, tmp, fake)
+    S.build_audio = wrapped
+    S._flow_audio_installed = True
+
+
 # ------------------------------------------------------------------ topics, facts, script
 TOPICS = [
     "Dakshin Digvijay 1676-78: Shivaji Maharaj's southern campaign (Bhagyanagar, Gingee, Vellore)",
@@ -479,7 +654,7 @@ Return ONLY JSON:
   "head":"on-screen top label: 'Place · Year' (e.g. 'Gingee · May 1677') or a short phrase; scene 1: the opening question in English",
   "type":"story | stat | outro",
   "place":"key from PLACES or '' ",
-  "kind":"fort | city | battle | none",
+  "kind":"fort | city | battle | ship | none",
   "label":"UPPERCASE place name on the map",
   "sublabel":"small line under it (e.g. 'Tamil Nadu · May 1677') or ''",
   "view":"india | wide | mid | close",
@@ -493,6 +668,7 @@ Return ONLY JSON:
 RULES
 - 14-18 scenes. Total 'say' words 110-170. Scene 1: type story, view wide, head = a curiosity question (example 'How far did Swarajya reach?'), add = ["Maharashtra"], place ''.
 - Follow the story in time order; every scene is one clear beat with its place on the map. Give year/month in 'head' only when the FACT SHEET gives it.
+- For sea movements (fleets, naval clashes, blockades, crossings) use kind "ship" with a "route" of 2-3 coastal PLACES keys: a ship then sails along that route on the map. A land or island fort is kind "fort". Use the PLACES key of the real place (for example khanderi, mumbai, vijaydurg, sindhudurg); never pick a different place just because it is on the list.
 - The last scene: type outro, say = a short Hindi line asking to follow Shivgatha for more map stories (sub in Hinglish), view india, add all states Swarajya touched in this story.
 - Use [disputed] facts only with 'कहा जाता है' / 'historians say'. Never invent. Respectful tone: 'महाराज'.
 - No religion, caste, politics or insulting words anywhere. Visuals are only maps, forts, routes, text. No faces.
@@ -602,6 +778,7 @@ def validate_map(spec, risky, deva_share, max_words=185):
 def gen_spec(topic, story):
     """story = the story.py module (borrows call_gemini, clean_json, RISKY, SAFETY_RULES, _deva_share)"""
     import core as M
+    install_flow_audio(story)
     facts, sources = search_facts(topic)
     if not facts:
         print("WARNING: no web-searched fact sheet; the model may use only widely documented facts", file=sys.stderr)
